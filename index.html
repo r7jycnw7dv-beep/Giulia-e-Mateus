@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Giulia e Mateus</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Jost:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#12080b;--card:#211015;--wine:#6e1830;--nude:#d8bcab;--text:#f3e8e2;--line:#4a2530}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(120% 60% at 50% 0,#3b0d1b,var(--bg) 70%) fixed var(--bg);color:var(--text);font:300 16px/1.5 Jost,sans-serif}
+main{max-width:640px;margin:auto;padding:20px 16px 90px}
+h1,h2,h3{font-family:'Cormorant Garamond',serif;font-weight:600;line-height:1.15;margin:.4em 0}
+h1{font-size:2.6rem;text-align:center;font-style:italic;color:var(--nude)}h3{font-size:1.35rem}
+.card{border-top:1px solid var(--line);padding:14px 0}
+.box{background:var(--card);border:1px solid var(--line);border-radius:18px 4px;padding:14px;margin:12px 0}
+input,textarea,select{width:100%;background:#0d0507;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:11px;font:inherit;margin:4px 0}
+input[type=range]{accent-color:var(--nude);padding:0;border:0}
+button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:30px;padding:9px 15px;margin:3px;cursor:pointer}
+button.on,button.main{background:var(--wine);border-color:var(--nude)}
+button:disabled{opacity:.45}
+:focus-visible{outline:2px solid var(--nude)}
+nav{display:flex;overflow-x:auto;gap:2px;padding:6px 0}nav button{white-space:nowrap}
+small{color:var(--nude)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px;overflow-wrap:anywhere}
+.pair>div{border-left:2px solid var(--wine);padding-left:8px}
+.big{font:italic 500 5rem 'Cormorant Garamond',serif;text-align:center;color:var(--nude)}
+#msg{position:fixed;bottom:12px;left:12px;right:12px;text-align:center;background:var(--wine);border-radius:10px;padding:10px;display:none}
+</style></head><body><main id="app"></main><div id="msg" role="status"></div>
+<script>
+// CONFIGURE AQUI (Supabase > Project Settings > API)
+const SUPABASE_URL='https://odphwiortfezpgqzawsi.supabase.co';
+const SUPABASE_KEY='sb_publishable_addjhnnowbJuJe1iR0VRRg_DI0oZvsh';
+
+const TYPES={interest:'Interesse',yesno:'Sim / não / talvez',scale:'Só escala',text:'Texto',custom:'Opções próprias'};
+const OPTS={interest:['Nunca experimentei, mas tenho curiosidade','Tenho vontade de experimentar','Gosto','Não gosto','Talvez'],yesno:['Sim','Não','Talvez']};
+const SKIP='Prefiro não responder';
+const LIM='É um limite para mim;Só depois de conversar;Tudo bem para mim';
+const uid=()=>Math.random().toString(36).slice(2,10);
+const SEED=[
+['Preferências sexuais','O que agrada cada um',['Sexo pela manhã','Ritmo lento e demorado','Luz acesa durante o sexo']],
+['Fetiches','Curiosidades específicas',['Lingerie ou roupas especiais','Vendas nos olhos','Massagem ou carinho nos pés']],
+['Fantasias','Imaginação a dois',['Encenar personagens','Fingir que acabamos de nos conhecer',['Qual fantasia você gostaria de me contar?','text']]],
+['Posições','Conforto e prazer',['Posições frente a frente','Eu ou você por cima',['Qual posição você mais gosta?','text']]],
+['Intimidade e preliminares','Conexão antes, durante e depois',['Massagem sensual','Sexo oral',['Quanto as preliminares são importantes para você?','scale'],['O que ajuda você a se sentir desejado(a)?','text']]],
+['Dominação e submissão','Sempre com consentimento e palavra de segurança',['Conduzir a situação','Ser conduzido(a)','Amarrações leves']],
+['Experiências que temos curiosidade de experimentar','Sem compromisso de fazer',['Brinquedos eróticos a dois','Banho juntos com clima sensual','Troca de mensagens provocantes']],
+['Limites e coisas que não aceitamos','Um limite é sempre respeitado',[['Fotos ou vídeos íntimos','custom'],['Incluir outras pessoas','custom'],['Dor, tapas ou mordidas','custom'],['O que está fora de questão para você?','text']]]];
+const seed=()=>({title:'Giulia e Mateus',desc:'Sem certo ou errado. Um “não” também é uma ótima informação.',n1:'Giulia',n2:'Mateus',max:10,l0:'Não tenho interesse',l5:'Curiosidade ou indiferença',l10:'Gosto muito / muito interesse',
+cats:SEED.map(([name,desc,q])=>({id:uid(),name,desc,q:q.map(x=>{const[text,type]=Array.isArray(x)?x:[x,'interest'];return{id:uid(),text,type,opts:type=='custom'?LIM:''}})}))});
+
+const $=s=>document.querySelector(s),app=$('#app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let auth=null,S=null,tab='answer',cat=0,filter='all',draft=null,chain=Promise.resolve(),timers={},failed=new Set();
+try{auth=JSON.parse(sessionStorage.auth||'null')}catch(e){}
+function toast(t){const m=$('#msg');m.textContent=t;m.style.display='block';clearTimeout(m.t);m.t=setTimeout(()=>m.style.display='none',3500)}
+async function rpc(fn,body){
+ const r=await fetch(SUPABASE_URL+'/rest/v1/rpc/'+fn,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const j=await r.json();if(!r.ok||j.error)throw Error(j.error||j.message);return j}
+const api=(action,payload={})=>rpc('app',{p_code:auth.code,p_slot:auth.slot,p_pin:auth.pin,p_action:action,p_payload:payload});
+const store=()=>{try{sessionStorage.auth=JSON.stringify(auth)}catch(e){}};
+
+function login(){
+ const code=location.hash.slice(1);
+ app.innerHTML=`<h1>Giulia e Mateus</h1><p style="text-align:center">Um questionário íntimo e privado para casais adultos (18+).</p>
+ <div class="box"><h3>Entrar</h3><input id="code" placeholder="Código do casal" value="${esc(code)}">
+ <select id="slot"><option value="1">Sou a Pessoa 1</option><option value="2" ${code?'selected':''}>Sou a Pessoa 2</option></select>
+ <input id="pin" type="password" placeholder="Sua senha secreta (mín. 6)">
+ <button class="main" data-do="enter">Entrar</button><button data-do="join">Primeiro acesso (Pessoa 2)</button></div>
+ <div class="box"><h3>Criar nosso casal</h3><p>Quem cria é a Pessoa 1.</p><input id="newpin" type="password" placeholder="Crie sua senha secreta (mín. 6)"><button class="main" data-do="create">Criar código</button></div>`}
+
+async function load(action='get',payload){S=await api(action,payload);render()}
+function render(){
+ const d=S.data,o=S.other,other=auth.slot==1?d.n2:d.n1;
+ let h=`<h1>${esc(d.title)}</h1><p style="text-align:center">${esc(d.desc)}</p>
+ <div class="box"><small>Código ${S.code}</small> <button data-do="copy">Copiar convite</button><button data-do="logout">Sair</button>
+ <div class="pair"><div>Você<br><small>${count()} respostas, ${S.me.done?'finalizado':'em andamento'}</small></div><div>${esc(other)}<br><small>${o.joined?`${o.count} respostas, ${o.done?'finalizado':'em andamento'}`:'ainda não entrou'}</small></div></div></div>
+ <nav>${[['answer','Responder'],['result','Comparação'],['edit','Editar']].map(([k,l])=>`<button data-tab="${k}" class="${tab==k?'on':''}">${l}</button>`).join('')}</nav>`;
+ app.innerHTML=h+(tab=='answer'?answerView():tab=='result'?resultView():editView())}
+const has=a=>a&&(a.a||a.n!=null||a.t);
+const count=()=>S.data.cats.flatMap(c=>c.q).filter(q=>has(S.me.answers[q.id])).length;
+const options=q=>q.type=='custom'?q.opts.split(';').map(s=>s.trim()).filter(Boolean):OPTS[q.type]||[];
+
+function answerView(){
+ const d=S.data;cat=Math.min(cat,d.cats.length-1);const c=d.cats[cat],lock=S.me.done?'disabled':'';
+ if(!c)return'<p>Adicione uma categoria na aba Editar.</p>';
+ return`<nav>${d.cats.map((x,i)=>`<button data-cat="${i}" class="${i==cat?'on':''}">${esc(x.name)}</button>`).join('')}</nav>
+ <h2>${esc(c.name)}</h2><small>${esc(c.desc)}<br>Notas: 0 = ${esc(d.l0)}; ${d.max/2} = ${esc(d.l5)}; ${d.max} = ${esc(d.l10)}</small>
+ ${c.q.map(q=>{const a=S.me.answers[q.id]||{},op=options(q);return`<div class="card" data-q="${q.id}"><h3>${esc(q.text)}</h3>
+ ${(q.type=='text'?[SKIP]:[...op,SKIP]).map(o=>`<button ${lock} data-a="${esc(o)}" class="${a.a==o?'on':''}">${esc(o)}</button>`).join('')}
+ <div>Nota: <b>${a.n??'sem nota'}</b> <button ${lock} data-do="clear">Limpar nota</button><input ${lock} type="range" min="0" max="${d.max}" value="${a.n??d.max/2}" aria-label="Nota"></div>
+ <textarea ${lock} rows="${q.type=='text'?3:1}" maxlength="1000" placeholder="${q.type=='text'?'Sua resposta':'Quer explicar? (opcional)'}">${esc(a.t)}</textarea></div>`}).join('')}
+ <div class="box">${cat<d.cats.length-1?'<button data-do="next">Próxima categoria</button>':''}
+ ${S.me.done?'<button data-do="reopen">Reabrir minhas respostas</button>':'<button class="main" data-do="finish">Finalizar minhas respostas</button>'}</div>`}
+
+function save(id){
+ clearTimeout(timers[id]);delete timers[id];
+ const value=S.me.answers[id];
+ return chain=chain.then(()=>api('save',{id,value})).then(()=>{failed.delete(id);toast('Salvo')}).catch(e=>{failed.add(id);toast('Não salvou: '+e.message)})}
+async function flush(){[...new Set([...Object.keys(timers),...failed])].forEach(save);await chain;if(failed.size)throw Error('Há respostas não salvas. Verifique a conexão.')}
+function set(el,change,delay){
+ const card=el.closest('[data-q]'),id=card.dataset.q,a=S.me.answers[id]={...S.me.answers[id],...change};
+ card.querySelector('b').textContent=a.n??'sem nota';
+ card.querySelectorAll('[data-a]').forEach(b=>b.classList.toggle('on',b.dataset.a==a.a));
+ clearTimeout(timers[id]);if(delay)timers[id]=setTimeout(()=>save(id),delay);else save(id)}
+
+function resultView(){
+ const d=S.data,o=S.other;
+ if(!(S.me.done&&o.done))return'<div class="box">A comparação fica trancada até os dois finalizarem.</div>';
+ if(!S.revealed)return'<div class="box" style="text-align:center"><p>Os dois finalizaram.</p><button class="main" data-do="reveal">Revelar nossas respostas</button>'+reopenBtn()+'</div>';
+ const max=d.max,want=['Nunca experimentei, mas tenho curiosidade','Tenho vontade de experimentar'];
+ const likes=a=>a.a==SKIP?false:a.a?[...want,'Gosto','Sim'].includes(a.a):a.n>=max*.7;
+ const rows=d.cats.flatMap(c=>c.q.map(q=>{
+  const mine=S.me.answers[q.id]||{},his=o.answers[q.id]||{},p=auth.slot==1?[mine,his]:[his,mine],[x,y]=p,s=[],f=[];
+  if(x.a!=SKIP&&y.a!=SKIP){
+   if(q.type!='text'&&x.a&&y.a)s.push(x.a==y.a||(q.type=='interest'&&likes(x)&&likes(y))?1:q.type!='custom'&&[x.a,y.a].includes('Talvez')?.5:0);
+   if(x.n!=null&&y.n!=null)s.push(1-Math.abs(x.n-y.n)/max)}
+  const score=s.length?s.reduce((a,b)=>a+b)/s.length:null;
+  if(score!=null)f.push(score>=.75?'same':'diff');
+  if(q.type!='custom'&&q.type!='text'&&has(x)&&has(y)&&x.a!=SKIP&&y.a!=SKIP){
+   const l=[likes(x),likes(y)];
+   if(l[0]&&l[1]&&(q.type=='scale'||[x.a,y.a].some(v=>!v||v=='Sim'||want.includes(v))))f.push('both');
+   if(l[0]!=l[1])f.push('one')}
+  if([x.a,y.a].includes('É um limite para mim')||c.name.startsWith('Limites'))f.push('limit');
+  return{c,q,p,score,f}}));
+ const sc=rows.filter(r=>r.score!=null),pct=sc.length?Math.round(sc.reduce((a,r)=>a+r.score,0)/sc.length*100)+'%':'sem dados';
+ const F={all:'Todas',same:'Concordamos',diff:'Diferentes',both:'Ambos querem experimentar',one:'Só um tem interesse',limit:'Limites'};
+ const cell=(name,a)=>`<div><small>${esc(name)}</small><br>${esc(a.a||(has(a)?'':'Sem resposta'))}${a.n!=null?`<br>Nota ${a.n}/${max}`:''}${a.t?`<br><i>${esc(a.t)}</i>`:''}</div>`;
+ return`<div class="big">${pct}</div><p style="text-align:center">Compatibilidade geral, com base em ${sc.length} perguntas comparáveis. Diferenças são assunto para conversar, e ninguém precisa fazer nada que não queira.</p>
+ <nav>${Object.entries(F).map(([k,l])=>`<button data-f="${k}" class="${filter==k?'on':''}">${l} (${rows.filter(r=>k=='all'||r.f.includes(k)).length})</button>`).join('')}</nav>
+ ${rows.filter(r=>filter=='all'||r.f.includes(filter)).map(r=>`<div class="card"><small>${esc(r.c.name)}</small><h3>${esc(r.q.text)}</h3><div class="pair">${cell(d.n1,r.p[0])}${cell(d.n2,r.p[1])}</div></div>`).join('')}
+ <div class="box">${reopenBtn()}</div>`}
+const reopenBtn=()=>`<p><small>${S.other.reopen?'A outra pessoa quer reabrir a rodada.':'Para editar, os dois precisam concordar.'}</small></p><button data-do="reopen">${S.me.reopen?'Cancelar meu pedido':'Concordo em reabrir'}</button>`;
+
+function editView(){
+ if(S.me.done||S.other.done)return'<div class="box">Para editar as perguntas, ninguém pode estar finalizado.'+(S.me.done?reopenBtn():'')+'</div>';
+ draft??={v:S.v,data:structuredClone(S.data)};const d=draft.data;
+ const f=(path,label,v)=>`<label><small>${label}</small><input data-p="${path}" value="${esc(v)}"></label>`;
+ return`<p><small>Mudar o texto, o tipo ou as opções de uma pergunta apaga as respostas dela.</small></p>
+ ${f('title','Título',d.title)}${f('desc','Descrição',d.desc)}${f('n1','Nome da Pessoa 1',d.n1)}${f('n2','Nome da Pessoa 2',d.n2)}
+ ${f('max','Nota máxima',d.max)}${f('l0','Legenda do mínimo',d.l0)}${f('l5','Legenda do meio',d.l5)}${f('l10','Legenda do máximo',d.l10)}
+ ${d.cats.map((c,i)=>`<details class="box" data-i="${i}" ${c.open?'open':''}><summary>${esc(c.name)}</summary>${f(`cats.${i}.name`,'Categoria',c.name)}${f(`cats.${i}.desc`,'Descrição',c.desc)}
+ ${c.q.map((q,j)=>`<div class="card">${f(`cats.${i}.q.${j}.text`,'Pergunta',q.text)}<select data-p="cats.${i}.q.${j}.type">${Object.entries(TYPES).map(([k,l])=>`<option value="${k}" ${q.type==k?'selected':''}>${l}</option>`).join('')}</select>
+ ${q.type=='custom'?f(`cats.${i}.q.${j}.opts`,'Opções separadas por ;',q.opts):''}<button data-do="delq" data-j="${j}">Excluir pergunta</button></div>`).join('')}
+ <button data-do="addq">Nova pergunta</button><button data-do="delc">Excluir categoria</button></details>`).join('')}
+ <button data-do="addc">Nova categoria</button><button class="main" data-do="publish">Salvar alterações</button><button data-do="discard">Descartar</button>`}
+
+const actions={
+ async create(){const pin=$('#newpin').value,r=await rpc('create_couple',{p_data:seed(),p_pin:pin});auth={code:r.code,slot:1,pin};location.hash=r.code;store();await load()},
+ async enter(el,action='get'){auth={code:$('#code').value.trim().toUpperCase(),slot:+$('#slot').value,pin:$('#pin').value};await load(action);store()},
+ join:el=>actions.enter(el,'join'),
+ async copy(){const u=location.href.split('#')[0]+'#'+S.code;try{await navigator.clipboard.writeText(u);toast('Convite copiado')}catch(e){prompt('Copie o link',u)}},
+ async logout(){await flush();sessionStorage.removeItem('auth');location.reload()},
+ next(){cat++;render();scrollTo(0,0)},
+ clear(el){set(el,{n:null})},
+ async finish(){await flush();if(confirm(`Finalizar com ${count()} respostas?`))await load('finish')},
+ async reopen(){await load('reopen')},
+ async reveal(){await load('reveal')},
+ addc(){draft.data.cats.push({id:uid(),name:'Nova categoria',desc:'',q:[],open:true});render()},
+ delc(el,i){if(confirm('Excluir a categoria e suas perguntas?')){draft.data.cats.splice(i,1);render()}},
+ addq(el,i){draft.data.cats[i].q.push({id:uid(),text:'Nova pergunta',type:'interest',opts:''});render()},
+ delq(el,i){if(confirm('Excluir a pergunta?')){draft.data.cats[i].q.splice(el.dataset.j,1);render()}},
+ discard(){draft=null;load()},
+ async publish(){
+  const d=structuredClone(draft.data),old=Object.fromEntries(S.data.cats.flatMap(c=>c.q).map(q=>[q.id,q]));
+  d.max=Math.min(100,Math.max(1,parseInt(d.max)||10));
+  d.cats.forEach(c=>{delete c.open;c.q.forEach(q=>{const p=old[q.id];if(p&&['text','type','opts'].some(k=>p[k]!=q[k]))q.id=uid()})});
+  await load('config',{v:draft.v,data:d});draft=null;render();toast('Alterações salvas')}};
+
+app.onclick=async e=>{
+ const el=e.target.closest('button,summary');if(!el)return;const x=el.dataset,i=el.closest('[data-i]')?.dataset.i;
+ if(el.tagName=='SUMMARY'){draft.data.cats[i].open=!el.parentNode.open;return}
+ if(x.a)return set(el,{a:S.me.answers[el.closest('[data-q]').dataset.q]?.a==x.a?null:x.a});
+ if(x.cat){cat=+x.cat;return render()}
+ if(x.f){filter=x.f;return render()}
+ el.disabled=true;
+ try{if(x.tab){await flush();tab=x.tab;await load()}else await actions[x.do](el,i)}
+ catch(err){toast(err.message);if(!S)auth=null}
+ el.disabled=false};
+app.oninput=e=>{const el=e.target,p=el.dataset.p;
+ if(p){const k=p.split('.'),last=k.pop();k.reduce((o,n)=>o[n],draft.data)[last]=el.value;if(last=='type'){if(el.value=='custom'){const q=k.reduce((o,n)=>o[n],draft.data);q.opts||=LIM}render()}}
+ else if(el.type=='range')el.closest('[data-q]').querySelector('b').textContent=el.value;
+ else if(el.tagName=='TEXTAREA')set(el,{t:el.value},800)};
+app.onchange=e=>{if(e.target.type=='range')set(e.target,{n:+e.target.value})};
+
+setInterval(async()=>{
+ if(!S||tab=='edit'||document.hidden||Object.keys(timers).length||failed.size||/INPUT|TEXTAREA/.test(document.activeElement.tagName))return;
+ try{await chain;const r=await api('get');if(JSON.stringify(r)!=JSON.stringify(S)&&!Object.keys(timers).length){S=r;render()}}catch(e){}},12000);
+addEventListener('beforeunload',e=>{if(Object.keys(timers).length||failed.size)e.preventDefault()});
+if(SUPABASE_URL.startsWith('COLE'))app.innerHTML='<h1>Giulia e Mateus</h1><div class="box">Falta configurar o banco. Preencha SUPABASE_URL e SUPABASE_KEY no arquivo index.html.</div>';
+else if(auth)load().catch(e=>{auth=null;login();toast(e.message)});
+else login();
+</script></body></html>
